@@ -107,25 +107,60 @@ def handle_complete(parts, stdout_stream, stderr_stream):
     return
 
 
-def handle_jobs(parts, stdout_stream, stderr_stream):
-    for job in background_jobs:
-        if job["process"].poll() is None:
-            job["status"] = "Running"
-        else:
-            job["status"] = "Done"
+def allocate_job_number():
+    used_job_numbers = {job["job_number"] for job in background_jobs}
+    job_number = 1
 
-    for index, job in enumerate(background_jobs):
+    while job_number in used_job_numbers:
+        job_number += 1
+
+    return job_number
+
+
+def reap_background_jobs(output_stream, show_running_jobs):
+    global background_jobs
+
+    if not background_jobs:
+        return
+
+    jobs_by_number = sorted(
+        background_jobs,
+        key=lambda job: job["job_number"]
+    )
+
+    for index, job in enumerate(jobs_by_number):
+        if job["process"].poll() is None:
+            status = "Running"
+        else:
+            status = "Done"
+
         marker = " "
-        if index == len(background_jobs) - 1:
+        if index == len(jobs_by_number) - 1:
             marker = "+"
-        elif index == len(background_jobs) - 2:
+        elif index == len(jobs_by_number) - 2:
             marker = "-"
 
-        print(
-            f"[{job['job_number']}]{marker}  "
-            f"{job['status']:<24}{job['command']}",
-            file=stdout_stream
-        )
+        if show_running_jobs or status == "Done":
+            if status == "Running":
+                displayed_command = f"{job['command']} &"
+            else:
+                displayed_command = job["command"]
+
+            print(
+                f"[{job['job_number']}]{marker}  "
+                f"{status:<24}{displayed_command}",
+                file=output_stream
+            )
+
+    background_jobs = [
+        job
+        for job in background_jobs
+        if job["process"].poll() is None
+    ]
+
+
+def handle_jobs(parts, stdout_stream, stderr_stream):
+    reap_background_jobs(stdout_stream, show_running_jobs=True)
     return
 
 
@@ -142,7 +177,6 @@ commands = {
 autocomplete_commands = ("echo", "exit")
 completion_cache_key = None
 completion_cache_matches = []
-next_background_job_id = 1
 
 
 def find_matching_executables(prefix):
@@ -305,13 +339,13 @@ def complete_command(text, state):
 
 
 def main():
-    global next_background_job_id
-
     if readline is not None:
         readline.parse_and_bind("tab: complete")
         readline.set_completer(complete_command)
 
     while True:
+        reap_background_jobs(sys.stdout, show_running_jobs=False)
+
         try:
             userInput = input("$ ")
         except EOFError:
@@ -422,6 +456,7 @@ def main():
 
                 if path:
                     if run_in_background:
+                        job_number = allocate_job_number()
                         process = subprocess.Popen(
                             [cmd] + parts[1:],
                             executable=path,
@@ -429,17 +464,15 @@ def main():
                             stderr=stderr_stream
                         )
                         background_jobs.append({
-                            "job_number": next_background_job_id,
+                            "job_number": job_number,
                             "pid": process.pid,
                             "command": background_command,
-                            "status": "Running",
                             "process": process
                         })
                         print(
-                            f"[{next_background_job_id}] {process.pid}",
+                            f"[{job_number}] {process.pid}",
                             file=stdout_stream
                         )
-                        next_background_job_id += 1
                     else:
                         subprocess.run(
                             [cmd] + parts[1:],
