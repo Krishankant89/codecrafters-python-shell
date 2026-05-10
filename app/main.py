@@ -43,13 +43,23 @@ def handle_cd(parts, stdout_stream, stderr_stream):
 
 
 def find_executable(cmd):
+    command_candidates = [cmd]
+    _, extension = os.path.splitext(cmd)
+    if os.name == "nt" and not extension:
+        pathext = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+        for ext in pathext.split(";"):
+            ext = ext.strip()
+            if ext:
+                command_candidates.append(f"{cmd}{ext.lower()}")
+
     path_dirs = os.environ.get("PATH", "").split(os.pathsep)
 
     for directory in path_dirs:
-        full_path = os.path.join(directory, cmd)
+        for candidate in command_candidates:
+            full_path = os.path.join(directory, candidate)
 
-        if os.path.isfile(full_path) and os.access(full_path, os.X_OK):
-            return full_path
+            if os.path.isfile(full_path) and os.access(full_path, os.X_OK):
+                return full_path
 
     return None
 
