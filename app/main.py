@@ -123,6 +123,7 @@ commands = {
 autocomplete_commands = ("echo", "exit")
 completion_cache_key = None
 completion_cache_matches = []
+next_background_job_id = 1
 
 
 def find_matching_executables(prefix):
@@ -285,6 +286,8 @@ def complete_command(text, state):
 
 
 def main():
+    global next_background_job_id
+
     if readline is not None:
         readline.parse_and_bind("tab: complete")
         readline.set_completer(complete_command)
@@ -299,6 +302,14 @@ def main():
 
         if not parts:
             continue
+
+        run_in_background = False
+        if parts[-1] == "&":
+            run_in_background = True
+            parts = parts[:-1]
+
+            if not parts:
+                continue
 
         # -------------------------
         # Redirection handling
@@ -388,12 +399,25 @@ def main():
                     path = find_executable(cmd)
 
                 if path:
-                    subprocess.run(
-                        [cmd] + parts[1:],
-                        executable=path,
-                        stdout=stdout_stream,
-                        stderr=stderr_stream
-                    )
+                    if run_in_background:
+                        process = subprocess.Popen(
+                            [cmd] + parts[1:],
+                            executable=path,
+                            stdout=stdout_stream,
+                            stderr=stderr_stream
+                        )
+                        print(
+                            f"[{next_background_job_id}] {process.pid}",
+                            file=stdout_stream
+                        )
+                        next_background_job_id += 1
+                    else:
+                        subprocess.run(
+                            [cmd] + parts[1:],
+                            executable=path,
+                            stdout=stdout_stream,
+                            stderr=stderr_stream
+                        )
                 else:
                     print(
                         f"{cmd}: command not found",
