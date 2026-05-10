@@ -73,6 +73,7 @@ def handle_type(parts, stdout_stream, stderr_stream):
 
 completion_specs = {}
 background_jobs = []
+command_history = []
 
 
 def handle_complete(parts, stdout_stream, stderr_stream):
@@ -163,6 +164,26 @@ def reap_background_jobs(output_stream, show_running_jobs):
 def handle_jobs(parts, stdout_stream, stderr_stream):
     reap_background_jobs(stdout_stream, show_running_jobs=True)
     return
+
+
+def handle_history(parts, stdout_stream, stderr_stream):
+    if len(parts) >= 2:
+        try:
+            limit = int(parts[1])
+        except ValueError:
+            return
+    else:
+        limit = len(command_history)
+
+    if limit < 0:
+        limit = 0
+
+    start_index = max(len(command_history) - limit, 0)
+    for idx in range(start_index, len(command_history)):
+        print(
+            f"{idx + 1:>5}  {command_history[idx]}",
+            file=stdout_stream
+        )
 
 
 def resolve_command_path(cmd):
@@ -300,6 +321,7 @@ commands = {
     "cd": handle_cd,
     "complete": handle_complete,
     "jobs": handle_jobs,
+    "history": handle_history,
 }
 
 autocomplete_commands = ("echo", "exit")
@@ -483,6 +505,10 @@ def main():
 
         if not parts:
             continue
+
+        command_history.append(userInput)
+        if readline is not None:
+            readline.add_history(userInput)
 
         run_in_background = False
         if parts[-1] == "&":
