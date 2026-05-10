@@ -71,6 +71,7 @@ def handle_type(parts, stdout_stream, stderr_stream):
 
 
 completion_specs = {}
+background_jobs = []
 
 
 def handle_complete(parts, stdout_stream, stderr_stream):
@@ -107,6 +108,24 @@ def handle_complete(parts, stdout_stream, stderr_stream):
 
 
 def handle_jobs(parts, stdout_stream, stderr_stream):
+    for job in background_jobs:
+        if job["process"].poll() is None:
+            job["status"] = "Running"
+        else:
+            job["status"] = "Done"
+
+    for index, job in enumerate(background_jobs):
+        marker = " "
+        if index == len(background_jobs) - 1:
+            marker = "+"
+        elif index == len(background_jobs) - 2:
+            marker = "-"
+
+        print(
+            f"[{job['job_number']}]{marker}  "
+            f"{job['status']:<24}{job['command']}",
+            file=stdout_stream
+        )
     return
 
 
@@ -304,12 +323,15 @@ def main():
             continue
 
         run_in_background = False
+        background_command = ""
         if parts[-1] == "&":
             run_in_background = True
             parts = parts[:-1]
 
             if not parts:
                 continue
+
+            background_command = f"{' '.join(parts)} &"
 
         # -------------------------
         # Redirection handling
@@ -406,6 +428,13 @@ def main():
                             stdout=stdout_stream,
                             stderr=stderr_stream
                         )
+                        background_jobs.append({
+                            "job_number": next_background_job_id,
+                            "pid": process.pid,
+                            "command": background_command,
+                            "status": "Running",
+                            "process": process
+                        })
                         print(
                             f"[{next_background_job_id}] {process.pid}",
                             file=stdout_stream
