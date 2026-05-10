@@ -166,7 +166,41 @@ def handle_jobs(parts, stdout_stream, stderr_stream):
     return
 
 
+def read_history_from_file(path, stderr_stream):
+    try:
+        with open(path, "r", encoding="utf-8") as history_file:
+            for line in history_file:
+                entry = line.rstrip("\n")
+                if not entry:
+                    continue
+                command_history.append(entry)
+                if readline is not None:
+                    readline.add_history(entry)
+    except OSError:
+        print(f"history: {path}: cannot read history file", file=stderr_stream)
+
+
+def write_history_to_file(path, stderr_stream):
+    try:
+        with open(path, "w", encoding="utf-8") as history_file:
+            for entry in command_history:
+                history_file.write(f"{entry}\n")
+    except OSError:
+        print(f"history: {path}: cannot write history file", file=stderr_stream)
+
+
 def handle_history(parts, stdout_stream, stderr_stream):
+    if len(parts) >= 2 and parts[1] in ("-r", "-w"):
+        if len(parts) < 3:
+            return
+
+        history_file_path = parts[2]
+        if parts[1] == "-r":
+            read_history_from_file(history_file_path, stderr_stream)
+        else:
+            write_history_to_file(history_file_path, stderr_stream)
+        return
+
     if len(parts) >= 2:
         try:
             limit = int(parts[1])
