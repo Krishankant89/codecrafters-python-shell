@@ -80,6 +80,76 @@ histfile_path = os.environ.get("HISTFILE")
 shell_variables = {}
 
 
+def is_valid_identifier(name):
+    if not name:
+        return False
+    if not (name[0].isalpha() or name[0] == "_"):
+        return False
+    for char in name[1:]:
+        if not (char.isalnum() or char == "_"):
+            return False
+    return True
+
+
+def expand_token(token):
+    expanded = []
+    index = 0
+
+    while index < len(token):
+        if token[index] != "$":
+            expanded.append(token[index])
+            index += 1
+            continue
+
+        if index + 1 >= len(token):
+            expanded.append("$")
+            index += 1
+            continue
+
+        if token[index + 1] == "{":
+            end_index = token.find("}", index + 2)
+            if end_index == -1:
+                expanded.append("$")
+                index += 1
+                continue
+
+            variable_name = token[index + 2:end_index]
+            expanded.append(shell_variables.get(variable_name, ""))
+            index = end_index + 1
+            continue
+
+        name_start = index + 1
+        if not (
+            token[name_start].isalpha()
+            or token[name_start] == "_"
+        ):
+            expanded.append("$")
+            index += 1
+            continue
+
+        name_end = name_start + 1
+        while name_end < len(token):
+            if token[name_end].isalnum() or token[name_end] == "_":
+                name_end += 1
+                continue
+            break
+
+        variable_name = token[name_start:name_end]
+        expanded.append(shell_variables.get(variable_name, ""))
+        index = name_end
+
+    return "".join(expanded)
+
+
+def expand_parts(parts):
+    expanded_parts = []
+    for part in parts:
+        expanded_part = expand_token(part)
+        if expanded_part != "":
+            expanded_parts.append(expanded_part)
+    return expanded_parts
+
+
 def handle_complete(parts, stdout_stream, stderr_stream):
     if len(parts) < 2:
         return
@@ -195,7 +265,11 @@ def handle_declare(parts, stdout_stream, stderr_stream):
         if "=" not in assignment:
             continue
         variable_name, value = assignment.split("=", 1)
-        if not variable_name:
+        if not is_valid_identifier(variable_name):
+            print(
+                f"declare: `{assignment}': not a valid identifier",
+                file=stderr_stream
+            )
             continue
         shell_variables[variable_name] = value
 
@@ -625,6 +699,10 @@ def main():
 
             if not parts:
                 continue
+
+        parts = expand_parts(parts)
+        if not parts:
+            continue
 
         # -------------------------
         # Redirection handling
