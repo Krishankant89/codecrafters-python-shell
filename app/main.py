@@ -507,8 +507,6 @@ def main():
             continue
 
         command_history.append(userInput)
-        if readline is not None:
-            readline.add_history(userInput)
 
         run_in_background = False
         if parts[-1] == "&":
