@@ -11,6 +11,7 @@ except ImportError:
 
 
 def handle_exit(parts, stdout_stream, stderr_stream):
+    persist_history_on_exit(stderr_stream)
     sys.exit(0)
 
 
@@ -74,6 +75,8 @@ def handle_type(parts, stdout_stream, stderr_stream):
 completion_specs = {}
 background_jobs = []
 command_history = []
+history_unsaved_indices = set()
+histfile_path = os.environ.get("HISTFILE")
 
 
 def handle_complete(parts, stdout_stream, stderr_stream):
@@ -166,7 +169,7 @@ def handle_jobs(parts, stdout_stream, stderr_stream):
     return
 
 
-def read_history_from_file(path, stderr_stream):
+def read_history_from_file(path, stderr_stream, report_errors=True):
     try:
         with open(path, "r", encoding="utf-8") as history_file:
             for line in history_file:
@@ -177,28 +180,60 @@ def read_history_from_file(path, stderr_stream):
                 if readline is not None:
                     readline.add_history(entry)
     except OSError:
-        print(f"history: {path}: cannot read history file", file=stderr_stream)
+        if report_errors:
+            print(
+                f"history: {path}: cannot read history file",
+                file=stderr_stream
+            )
 
 
 def write_history_to_file(path, stderr_stream):
+    global history_unsaved_indices
+
     try:
         with open(path, "w", encoding="utf-8") as history_file:
             for entry in command_history:
                 history_file.write(f"{entry}\n")
+        history_unsaved_indices.clear()
+        return True
     except OSError:
         print(f"history: {path}: cannot write history file", file=stderr_stream)
+        return False
+
+
+def append_history_to_file(path, stderr_stream):
+    global history_unsaved_indices
+
+    unsaved_indices = sorted(history_unsaved_indices)
+
+    try:
+        with open(path, "a", encoding="utf-8") as history_file:
+            for index in unsaved_indices:
+                history_file.write(f"{command_history[index]}\n")
+        history_unsaved_indices -= set(unsaved_indices)
+        return True
+    except OSError:
+        print(f"history: {path}: cannot write history file", file=stderr_stream)
+        return False
+
+
+def persist_history_on_exit(stderr_stream):
+    if histfile_path:
+        append_history_to_file(histfile_path, stderr_stream)
 
 
 def handle_history(parts, stdout_stream, stderr_stream):
-    if len(parts) >= 2 and parts[1] in ("-r", "-w"):
+    if len(parts) >= 2 and parts[1] in ("-r", "-w", "-a"):
         if len(parts) < 3:
             return
 
         history_file_path = parts[2]
         if parts[1] == "-r":
             read_history_from_file(history_file_path, stderr_stream)
-        else:
+        elif parts[1] == "-w":
             write_history_to_file(history_file_path, stderr_stream)
+        else:
+            append_history_to_file(history_file_path, stderr_stream)
         return
 
     if len(parts) >= 2:
@@ -527,12 +562,20 @@ def main():
         readline.parse_and_bind("tab: complete")
         readline.set_completer(complete_command)
 
+    if histfile_path:
+        read_history_from_file(
+            histfile_path,
+            sys.stderr,
+            report_errors=False
+        )
+
     while True:
         reap_background_jobs(sys.stdout, show_running_jobs=False)
 
         try:
             userInput = input("$ ")
         except EOFError:
+            persist_history_on_exit(sys.stderr)
             break
 
         parts = shlex.split(userInput)
@@ -541,6 +584,7 @@ def main():
             continue
 
         command_history.append(userInput)
+        history_unsaved_indices.add(len(command_history) - 1)
 
         run_in_background = False
         if parts[-1] == "&":
