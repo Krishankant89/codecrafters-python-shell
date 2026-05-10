@@ -2,6 +2,7 @@ import sys
 import os
 import subprocess
 import shlex
+import io
 
 try:
     import readline
@@ -162,6 +163,133 @@ def reap_background_jobs(output_stream, show_running_jobs):
 def handle_jobs(parts, stdout_stream, stderr_stream):
     reap_background_jobs(stdout_stream, show_running_jobs=True)
     return
+
+
+def resolve_command_path(cmd):
+    if os.path.isfile(cmd) and os.access(cmd, os.X_OK):
+        return cmd
+    return find_executable(cmd)
+
+
+def split_pipeline_parts(parts):
+    pipeline_parts = []
+    current = []
+
+    for part in parts:
+        if part == "|":
+            if current:
+                pipeline_parts.append(current)
+                current = []
+            continue
+        current.append(part)
+
+    if current:
+        pipeline_parts.append(current)
+
+    return pipeline_parts
+
+
+def run_pipeline_all_external(pipeline_parts, stdout_stream, stderr_stream):
+    command_paths = []
+    for stage_parts in pipeline_parts:
+        path = resolve_command_path(stage_parts[0])
+        if path is None:
+            print(
+                f"{stage_parts[0]}: command not found",
+                file=stderr_stream
+            )
+            return
+        command_paths.append(path)
+
+    processes = []
+    previous_stdout = None
+
+    for index, stage_parts in enumerate(pipeline_parts):
+        process = subprocess.Popen(
+            [stage_parts[0]] + stage_parts[1:],
+            executable=command_paths[index],
+            stdin=previous_stdout,
+            stdout=(
+                stdout_stream
+                if index == len(pipeline_parts) - 1
+                else subprocess.PIPE
+            ),
+            stderr=stderr_stream,
+            text=True
+        )
+        processes.append(process)
+
+        if previous_stdout is not None:
+            previous_stdout.close()
+
+        previous_stdout = process.stdout
+
+    for process in processes:
+        process.wait()
+
+
+def run_pipeline_mixed(pipeline_parts, stdout_stream, stderr_stream):
+    pipeline_input = ""
+
+    for index, stage_parts in enumerate(pipeline_parts):
+        cmd = stage_parts[0]
+        is_last_stage = index == len(pipeline_parts) - 1
+
+        if cmd in commands:
+            if cmd in ("exit", "cd"):
+                stage_output = ""
+            else:
+                if is_last_stage:
+                    builtin_stdout = stdout_stream
+                else:
+                    builtin_stdout = io.StringIO()
+
+                commands[cmd](stage_parts, builtin_stdout, stderr_stream)
+
+                if is_last_stage:
+                    stage_output = ""
+                else:
+                    stage_output = builtin_stdout.getvalue()
+
+            pipeline_input = stage_output
+            continue
+
+        path = resolve_command_path(cmd)
+        if path is None:
+            print(f"{cmd}: command not found", file=stderr_stream)
+            return
+
+        if is_last_stage:
+            completed = subprocess.run(
+                [cmd] + stage_parts[1:],
+                executable=path,
+                input=pipeline_input,
+                stdout=stdout_stream,
+                stderr=stderr_stream,
+                text=True
+            )
+            pipeline_input = ""
+        else:
+            completed = subprocess.run(
+                [cmd] + stage_parts[1:],
+                executable=path,
+                input=pipeline_input,
+                stdout=subprocess.PIPE,
+                stderr=stderr_stream,
+                text=True
+            )
+            pipeline_input = completed.stdout
+
+
+def run_pipeline(parts, stdout_stream, stderr_stream):
+    pipeline_parts = split_pipeline_parts(parts)
+    if not pipeline_parts:
+        return
+
+    if all(stage_parts[0] not in commands for stage_parts in pipeline_parts):
+        run_pipeline_all_external(pipeline_parts, stdout_stream, stderr_stream)
+    else:
+        run_pipeline_mixed(pipeline_parts, stdout_stream, stderr_stream)
 
 
 commands = {
@@ -433,7 +561,10 @@ def main():
             # Builtin commands
             # -------------------------
 
-            if cmd in commands:
+            if "|" in parts:
+                run_pipeline(parts, stdout_stream, stderr_stream)
+
+            elif cmd in commands:
                 commands[cmd](
                     parts,
                     stdout_stream,
@@ -446,10 +577,7 @@ def main():
 
             else:
                 # Handle direct executable path
-                if os.path.isfile(cmd) and os.access(cmd, os.X_OK):
-                    path = cmd
-                else:
-                    path = find_executable(cmd)
+                path = resolve_command_path(cmd)
 
                 if path:
                     if run_in_background:
