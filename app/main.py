@@ -77,6 +77,7 @@ background_jobs = []
 command_history = []
 history_unsaved_indices = set()
 histfile_path = os.environ.get("HISTFILE")
+shell_variables = {}
 
 
 def handle_complete(parts, stdout_stream, stderr_stream):
@@ -167,6 +168,36 @@ def reap_background_jobs(output_stream, show_running_jobs):
 def handle_jobs(parts, stdout_stream, stderr_stream):
     reap_background_jobs(stdout_stream, show_running_jobs=True)
     return
+
+
+def handle_declare(parts, stdout_stream, stderr_stream):
+    if len(parts) < 2:
+        return
+
+    if parts[1] == "-p":
+        if len(parts) < 3:
+            return
+
+        variable_name = parts[2]
+        if variable_name not in shell_variables:
+            print(f"declare: {variable_name}: not found", file=stderr_stream)
+            return
+
+        value = shell_variables[variable_name]
+        escaped_value = value.replace("\\", "\\\\").replace('"', '\\"')
+        print(
+            f'declare -- {variable_name}="{escaped_value}"',
+            file=stdout_stream
+        )
+        return
+
+    for assignment in parts[1:]:
+        if "=" not in assignment:
+            continue
+        variable_name, value = assignment.split("=", 1)
+        if not variable_name:
+            continue
+        shell_variables[variable_name] = value
 
 
 def read_history_from_file(path, stderr_stream, report_errors=True):
@@ -388,6 +419,7 @@ commands = {
     "type": handle_type,
     "pwd": handle_pwd,
     "cd": handle_cd,
+    "declare": handle_declare,
     "complete": handle_complete,
     "jobs": handle_jobs,
     "history": handle_history,
