@@ -357,15 +357,12 @@ def main():
             continue
 
         run_in_background = False
-        background_command = ""
         if parts[-1] == "&":
             run_in_background = True
             parts = parts[:-1]
 
             if not parts:
                 continue
-
-            background_command = f"{' '.join(parts)} &"
 
         # -------------------------
         # Redirection handling
@@ -456,6 +453,7 @@ def main():
 
                 if path:
                     if run_in_background:
+                        background_command = " ".join(parts)
                         job_number = allocate_job_number()
                         process = subprocess.Popen(
                             [cmd] + parts[1:],
